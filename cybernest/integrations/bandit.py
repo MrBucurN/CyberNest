@@ -1,13 +1,13 @@
 import json
 import os
 import subprocess
-import sys
 from fnmatch import fnmatchcase
 from pathlib import Path
 
 from cybernest.finding import Finding
 from cybernest.integrations.base import BaseScanner
 from cybernest.scan_result import ScanResult, ScanStatus
+from cybernest.tool_command import tool_command
 
 
 class BanditScanner(BaseScanner):
@@ -50,9 +50,7 @@ class BanditScanner(BaseScanner):
                 source_count=0,
             )
 
-        command = [
-            sys.executable,
-            "-m",
+        command = tool_command(
             "bandit",
             "-r",
             ".",
@@ -61,7 +59,7 @@ class BanditScanner(BaseScanner):
             "-q",
             "-x",
             ",".join(sorted(self.excluded_directories)),
-        ]
+        )
 
         try:
             completed = subprocess.run(
@@ -83,6 +81,20 @@ class BanditScanner(BaseScanner):
             return self._result(
                 ScanStatus.FAILED,
                 message=f"Unable to start Bandit: {error}",
+                coverage="incomplete",
+                source_count=source_count,
+            )
+
+        if not completed.stdout.strip():
+            detail = completed.stderr.strip()
+            if "No module named bandit" in detail:
+                detail = (
+                    "Bandit is not installed for this Python interpreter. "
+                    "Install CyberNest and its dependencies, then try again."
+                )
+            return self._result(
+                ScanStatus.FAILED,
+                message=detail or "Bandit returned no scan report.",
                 coverage="incomplete",
                 source_count=source_count,
             )

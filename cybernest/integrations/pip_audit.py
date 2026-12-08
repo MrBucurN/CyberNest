@@ -18,6 +18,7 @@ from cybernest.integrations.base import BaseScanner
 from cybernest.fixes.index_probe import probe_pypi_release
 from cybernest.project_discovery import ProjectDiscovery, discover_project
 from cybernest.scan_result import ScanResult, ScanStatus
+from cybernest.tool_command import tool_command
 
 
 class PipAuditScanner(BaseScanner):
@@ -153,11 +154,11 @@ class PipAuditScanner(BaseScanner):
                 try:
                     environment = os.environ.copy()
                     environment["PIP_ONLY_BINARY"] = ":all:"
-                    command = [
-                        sys.executable, "-m", "pip_audit",
+                    command = tool_command(
+                        "pip_audit",
                         "--requirement", str(requirement_path),
                         "--format", "json",
-                    ]
+                    )
                     result = subprocess.run(
                         command, cwd=target, capture_output=True, text=True,
                         timeout=120, check=False, env=environment,

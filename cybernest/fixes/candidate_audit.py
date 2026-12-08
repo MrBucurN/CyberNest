@@ -3,13 +3,13 @@
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
+from cybernest.tool_command import tool_command
 
 
 @dataclass(frozen=True)
@@ -44,11 +44,11 @@ class PipAuditCandidateAuditor:
             }
             environment["PIP_CONFIG_FILE"] = os.devnull
             environment["PIP_ONLY_BINARY"] = ":all:"
-            command = [
-                sys.executable, "-m", "pip_audit",
+            command = tool_command(
+                "pip_audit",
                 "--requirement", str(requirements),
                 "--no-deps", "--disable-pip", "--format", "json",
-            ]
+            )
             try:
                 result = subprocess.run(
                     command, cwd=work, capture_output=True, text=True,

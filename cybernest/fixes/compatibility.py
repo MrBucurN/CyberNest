@@ -2,7 +2,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from itertools import islice, product
 from pathlib import Path
@@ -13,6 +12,7 @@ from packaging.version import InvalidVersion, Version
 from cybernest.fixes.models import FixPlan
 from cybernest.fixes.index_probe import probe_pypi_release
 from cybernest.fixes.requirements import RequirementsInput, rewrite_for_candidates
+from cybernest.tool_command import tool_command
 
 
 class CompatibilityAnalyzer:
@@ -54,15 +54,15 @@ class CompatibilityAnalyzer:
             work = Path(temp_dir)
             candidate_file = work / "requirements.txt"
             report_file = work / "pip-report.json"
-            command = [
-                sys.executable, "-m", "pip", "install",
+            command = tool_command(
+                "pip", "install",
                 "--dry-run", "--ignore-installed", "--report", str(report_file),
                 "--index-url", "https://pypi.org/simple",
                 "--only-binary=:all:", "--no-input", "--disable-pip-version-check",
                 "--timeout", "5", "--retries", "0",
                 "--python-version", python_version,
                 "--requirement", str(candidate_file),
-            ]
+            )
             env = {
                 key: value for key, value in os.environ.items()
                 if not key.upper().startswith("PIP_")

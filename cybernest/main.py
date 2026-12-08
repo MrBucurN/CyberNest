@@ -1,10 +1,10 @@
-
 import argparse
 import json
 import sys
 from pathlib import Path
 from packaging.version import InvalidVersion, Version
 
+from cybernest.language import message, source_recommendation
 from cybernest.engine import ScanEngine
 from cybernest.integrations.bandit import BanditScanner
 from cybernest.integrations.pip_audit import PipAuditScanner
@@ -19,6 +19,12 @@ def main():
         description="Scan Python source code and dependencies for security issues."
     )
     parser.add_argument("project_path")
+    parser.add_argument(
+        "--language",
+        choices=("en", "tr", "es", "de"),
+        default="en",
+        help="Language for CyberNest messages.",
+    )
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument(
         "--suggest-fixes",
@@ -137,17 +143,17 @@ def main():
             print(f"\nUnable to save report to {args.output}: {error}")
             sys.exit(4)
 
-    print("\n========== SCAN SUMMARY ==========")
+    print(f"\n========== {message(args.language, 'scan_summary').upper()} ==========")
     if not engine.results:
         print("\nNo scanners executed.")
     else:
         for result in engine.results:
-            print(f"\nScanner: {result.scanner}")
-            print(f"Status: {result.status.value.upper()}")
-            print(f"Message: {result.message}")
-            print(f"Findings: {len(result.findings)}")
+            print(f"\n{message(args.language, 'scanner')}: {result.scanner}")
+            print(f"{message(args.language, 'status')}: {result.status.value.upper()}")
+            print(f"{message(args.language, 'message')}: {result.message}")
+            print(f"{message(args.language, 'findings')}: {len(result.findings)}")
             coverage = result.scope.get("coverage_status", "unknown") if result.scope else "unknown"
-            print(f"Coverage: {str(coverage).upper()}")
+            print(f"{message(args.language, 'coverage')}: {str(coverage).upper()}")
             dependency_coverage = (
                 result.scope.get("dependency_coverage", {}) if result.scope else {}
             )
@@ -260,9 +266,9 @@ def main():
             location = finding.file_path
             if finding.line_number is not None:
                 location = f"{location}:{finding.line_number}"
-            print(f"Location: {location}")
+            print(f"{message(args.language, 'location')}: {location}")
         if finding.fixed_version:
-            print(f"Known fixed versions: {finding.fixed_version}")
+            print(f"{message(args.language, 'fixed_versions')}: {finding.fixed_version}")
         if finding.reported_severity and finding.reported_severity != finding.severity:
             print(f"Advisory severity: {finding.reported_severity}")
         if finding.severity_lookup_status:
@@ -279,11 +285,20 @@ def main():
             print(f"Source: {finding.severity_source}")
         if args.verbose and finding.severity_source_url:
             print(f"Source URL: {finding.severity_source_url}")
-        print(f"Applicability: {finding.applicability_status.upper()}")
+        print(
+            f"{message(args.language, 'applicability')}: "
+            f"{finding.applicability_status.upper()}"
+        )
         if finding.applicability_reason:
             print(f"Applicability note: {finding.applicability_reason}")
         for warning in finding.advisory_warnings:
             print(f"Warning: {warning}")
+        recommendation = source_recommendation(finding, args.language)
+
+        print(
+            f"{message(args.language, 'recommendation')}: "
+            f"{recommendation}"
+        )
         if args.verbose:
             print(f"Tool: {finding.tool}")
             print(f"Category: {finding.category}")
