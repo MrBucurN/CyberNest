@@ -53,4 +53,4 @@ Tested on Windows with Python 3.14.10. CyberNest is in beta.
 
 ## License
 
-No license has been selected yet.
+CyberNest is available under the [MIT License](LICENSE).
