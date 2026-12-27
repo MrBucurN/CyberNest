@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1
+
+- Fixed a Python 3.11 import error in the dependency scanner.
+- Standardized line endings for cross-platform formatting checks.
+
 ## 2.0.0
 
 - Added a Windows desktop app built with Tauri, Rust, React and TypeScript.

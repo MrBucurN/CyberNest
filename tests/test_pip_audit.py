@@ -327,7 +327,9 @@ dev = ["pytest>=8"]
         self.assertEqual(result.scope["coverage_status"], "incomplete")
 
     def test_python_minor_target_matches_a_patch_level_runtime(self):
-        scanner = PipAuditScanner(python_target_override="3.14")
+        scanner = PipAuditScanner(
+            python_target_override=f"{sys.version_info.major}.{sys.version_info.minor}"
+        )
         with tempfile.TemporaryDirectory() as temp_dir:
             discovery = ProjectDiscovery(root=Path(temp_dir))
 

@@ -17,7 +17,7 @@ from cybernest.integrations.advisory_severity import AdvisorySeverityResolver
 from cybernest.integrations.vulnerability_intelligence import VulnerabilityIntelligenceAggregator
 from cybernest.integrations.base import BaseScanner
 from cybernest.fixes.index_probe import probe_pypi_release
-from cybernest.project_discovery import ProjectDiscovery, discover_project
+from cybernest.project_discovery import DependencyManifest, ProjectDiscovery, discover_project
 from cybernest.scan_result import ScanResult, ScanStatus
 from cybernest.process_control import ScanCancelled, run_scanner
 from cybernest.tool_command import tool_command, tool_environment, trusted_tool_directory

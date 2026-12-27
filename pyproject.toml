@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cybernest-security-scanner"
-version = "2.0.0"
+version = "2.0.1"
 license = "MIT"
 description = "A Python security scanner with a desktop app and command-line tools."
 readme = "README.md"

@@ -26,7 +26,7 @@ Scans can miss issues or report false positives. Dependency analysis and intelli
 
 ## Download
 
-Get the Windows x64 installer from [CyberNest 2.0.0](https://github.com/MrBucurN/CyberNest/releases/tag/v2.0.0). The installer is unsigned, so Windows may show a publisher warning. The release also includes a SHA-256 checksum.
+Get the Windows x64 installer from [CyberNest 2.0.1](https://github.com/MrBucurN/CyberNest/releases/tag/v2.0.1). The installer is unsigned, so Windows may show a publisher warning. The release also includes a SHA-256 checksum.
 
 ## Running from source
 

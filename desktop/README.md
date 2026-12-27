@@ -69,7 +69,7 @@ Each request is one UTF-8 JSON object followed by a newline. Requests carry `pro
 ```
 
 ```json
-{"protocol_version":1,"request_id":"h1","operation":"health","scan_id":null,"type":"response","data":{"protocol_versions":[1],"engine_version":"2.0.0","scanners":[{"id":"bandit","available":true},{"id":"pip-audit","available":true}]}}
+{"protocol_version":1,"request_id":"h1","operation":"health","scan_id":null,"type":"response","data":{"protocol_versions":[1],"engine_version":"2.0.1","scanners":[{"id":"bandit","available":true},{"id":"pip-audit","available":true}]}}
 ```
 
 Supported operations are `health`, `negotiate`, `discover` with `folder`, `scan` with `folder`, `scanners` and `scan_id`, `cancel` with the same `scan_id`, `render` with `report` and `format`, `compare` with `previous` and `current`, and `shutdown`. Formats are `json`, `html`, `sarif`, `cyclonedx` and `spdx`. Scan events include `scan_started`, `scanner_started` and `scanner_finished`. A completed scan returns a report, coverage and elapsed time. Cancellation returns `cancelled` and incomplete coverage. Errors include a code and a safe message. Unsupported versions return `version_mismatch`. Shutdown requests cancellation and waits up to 15 seconds.

@@ -14,7 +14,7 @@ from cybernest.reports.json_report import build_report
 from cybernest.reports.sarif import build_sarif
 from cybernest.reports.sbom import build_sbom
 
-ENGINE_VERSION = "2.0.0"
+ENGINE_VERSION = "2.0.1"
 SCANNERS = {"bandit": BanditScanner, "pip-audit": PipAuditScanner}
 
 
