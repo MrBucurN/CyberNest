@@ -643,9 +643,8 @@ class TestCompatibilityAnalyzer(unittest.TestCase):
                 {"metadata": {"name": "Jinja2", "version": "3.1.6"}},
                 {"metadata": {"name": "MarkupSafe", "version": "2.1.2"}},
             ]}), encoding="utf-8")
-            self.assertIn("--dry-run", command)
-            self.assertIn("--ignore-installed", command)
-            self.assertEqual(command[command.index("--index-url") + 1], "https://pypi.org/simple")
+            self.assertIn("resolve-requirements", command)
+            self.assertEqual(command[command.index("--python-version") + 1], "3.14.0")
             return type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
         mock_run.side_effect = run

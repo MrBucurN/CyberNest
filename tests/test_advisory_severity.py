@@ -75,6 +75,30 @@ class TestAdvisorySeverityResolver(unittest.TestCase):
 
         self.assertEqual(result.cvss_score, 5.4)
         self.assertEqual(result.cvss_version, "3.1")
+
+    @patch("cybernest.integrations.advisory_severity.AdvisorySeverityResolver._get_json")
+    def test_github_includes_published_dates_and_affected_range(self, mock_get_json):
+        mock_get_json.return_value = {
+            "published_at": "2026-01-02T00:00:00Z",
+            "updated_at": "2026-02-03T00:00:00Z",
+            "references": [{"url": "https://example.test/advisory"}],
+            "vulnerabilities": [{
+                "package": {"name": "demo-package", "ecosystem": "pip"},
+                "vulnerable_version_range": "< 2.0.0",
+                "first_patched_version": {"identifier": "2.0.0"},
+            }],
+            "cvss_severities": {"cvss_v3": {
+                "score": 8.1,
+                "vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+            }},
+        }
+
+        result = AdvisorySeverityResolver().resolve(["GHSA-1234-abcd-5678"])
+
+        self.assertEqual(result.published_at, "2026-01-02T00:00:00Z")
+        self.assertEqual(result.modified_at, "2026-02-03T00:00:00Z")
+        self.assertEqual(result.references, ("https://example.test/advisory",))
+        self.assertEqual(result.affected_ranges, ("demo-package (pip): < 2.0.0; fixed in 2.0.0",))
         self.assertEqual(result.lookup_status, "resolved")
 
     def test_rejects_invalid_cvss_scores(self):
@@ -119,6 +143,34 @@ class TestAdvisorySeverityResolver(unittest.TestCase):
         self.assertEqual(result.cvss_score, 6.5)
         self.assertEqual(result.severity, "MEDIUM")
         self.assertEqual(result.source, "NVD")
+
+    @patch("cybernest.integrations.advisory_severity.AdvisorySeverityResolver._get_json")
+    def test_nvd_preserves_dates_references_and_exploit_tag(self, mock_get_json):
+        mock_get_json.return_value = {"vulnerabilities": [{"cve": {
+            "id": "CVE-2026-1234",
+            "published": "2026-01-02T00:00:00.000",
+            "lastModified": "2026-02-03T00:00:00.000",
+            "references": [
+                {"url": "https://example.test/exploit", "tags": ["Exploit"]},
+                {"url": "https://example.test/vendor", "tags": ["Vendor Advisory"]},
+            ],
+            "metrics": {"cvssMetricV31": [{
+                "source": "nvd@nist.gov", "type": "Primary",
+                "cvssData": {
+                    "baseScore": 8.1,
+                    "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+                    "baseSeverity": "HIGH",
+                },
+            }]},
+        }}]}
+
+        result = AdvisorySeverityResolver().resolve(["CVE-2026-1234"])
+
+        self.assertEqual(result.published_at, "2026-01-02T00:00:00.000")
+        self.assertEqual(result.modified_at, "2026-02-03T00:00:00.000")
+        self.assertIn("https://example.test/vendor", result.references)
+        self.assertEqual(result.exploit_reference_urls, ("https://example.test/exploit",))
+        self.assertIs(result.exploit_available, True)
         self.assertEqual(result.cvss_version, "3.1")
         self.assertEqual(result.lookup_status, "resolved")
 

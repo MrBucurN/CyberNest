@@ -204,6 +204,29 @@ class TestMain(unittest.TestCase):
         self.assertEqual(saved_report["scans"][0]["scanner"], "pip-audit")
         self.assertIn(f"Report saved: {output_path}", output)
 
+    def test_cli_writes_sarif_html_and_spdx_without_changing_json_contract(self):
+        result = ScanResult(
+            scanner="pip-audit",
+            status=ScanStatus.SUCCESS,
+            message="Scan completed successfully.",
+            scope={"coverage_status": "complete"},
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "requirements.txt").write_text("demo-package==1.0.0\n", encoding="utf-8")
+            outputs = [root / "report.json", root / "report.sarif", root / "report.html", root / "sbom.json"]
+            engine = FakeEngine([result])
+            argv = ["main.py", str(root), "--output", str(outputs[0]), "--sarif-output", str(outputs[1]),
+                    "--html-output", str(outputs[2]), "--sbom-output", str(outputs[3]), "--sbom-format", "spdx"]
+            with patch.object(main_module, "ScanEngine", return_value=engine), \
+                    patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                main_module.main()
+            self.assertTrue(all(path.is_file() for path in outputs))
+            self.assertEqual(json.loads(outputs[0].read_text(encoding="utf-8"))["tool"], "CyberNest")
+            self.assertEqual(json.loads(outputs[1].read_text(encoding="utf-8"))["version"], "2.1.0")
+            self.assertIn("CyberNest", outputs[2].read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(outputs[3].read_text(encoding="utf-8"))["spdxVersion"], "SPDX-2.3")
+
     def test_overwrite_option_replaces_existing_report_explicitly(self):
         result = ScanResult(
             scanner="pip-audit",
@@ -222,7 +245,7 @@ class TestMain(unittest.TestCase):
 
             report = json.loads(output_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(report["report_version"], "1.3")
+        self.assertEqual(report["report_version"], "1.4")
         self.assertNotIn("old", report)
         self.assertIn("Report saved", output)
 

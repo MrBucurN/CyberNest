@@ -39,3 +39,21 @@ class Finding:
     severity_selection_reason: str = ""
     advisory_ids: list[str] = field(default_factory=list)
     advisory_warnings: list[str] = field(default_factory=list)
+    published_at: str = ""
+    modified_at: str = ""
+    affected_ranges: list[str] = field(default_factory=list)
+    vulnerability_references: list[str] = field(default_factory=list)
+    exploit_reference_urls: list[str] = field(default_factory=list)
+    exploit_available: bool | None = None
+    epss_score: float | None = None
+    epss_percentile: float | None = None
+    epss_date: str = ""
+    kev_listed: bool | None = None
+    kev_date_added: str = ""
+    kev_due_date: str = ""
+    kev_ransomware_use: str = ""
+    kev_required_action: str = ""
+    intelligence_status: str = ""
+    intelligence_source_status: dict[str, str] = field(default_factory=dict)
+    intelligence_sources: list[str] = field(default_factory=list)
+    intelligence_cache_age_seconds: float | None = None

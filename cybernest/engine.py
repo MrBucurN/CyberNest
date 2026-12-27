@@ -4,15 +4,17 @@ from pathlib import Path
 from cybernest.finding import Finding
 from cybernest.integrations.base import BaseScanner
 from cybernest.scan_result import ScanResult, ScanStatus
+from cybernest.process_control import ScanCancelled
 
 
 class ScanEngine:
     """Runs the project's scanners."""
 
-    def __init__(self):
+    def __init__(self, notify=None):
         self.scanners: list[BaseScanner] = []
         self.errors: list[dict[str, str]] = []
         self.results: list[ScanResult] = []
+        self.notify = notify or (lambda event: None)
 
     def register(self, scanner: BaseScanner):
         """Add a scanner to the run."""
@@ -26,7 +28,7 @@ class ScanEngine:
         self.errors = []
 
         for scanner in self.scanners:
-            print(f"[+] Running scanner: {scanner.name}")
+            self.notify({"event": "scanner_started", "scanner": scanner.name})
 
             try:
                 if hasattr(scanner, "scan_with_status"):
@@ -43,19 +45,18 @@ class ScanEngine:
 
                 if result.status == ScanStatus.SUCCESS:
                     findings.extend(result.findings)
-                    print(
-                        f"[OK] {scanner.name}: "
-                        f"{len(result.findings)} findings"
-                    )
                 elif result.status == ScanStatus.FAILED:
                     self.errors.append({
                         "scanner": scanner.name,
                         "message": result.message,
                     })
-                    print(f"[ERROR] {scanner.name}: {result.message}")
                 elif result.status == ScanStatus.SKIPPED:
-                    print(f"[SKIPPED] {scanner.name}: {result.message}")
+                    pass
+                self.notify({"event": "scanner_finished", "scanner": scanner.name,
+                             "status": result.status.value, "coverage": result.scope.get("coverage_status", "unknown")})
 
+            except ScanCancelled:
+                raise
             except Exception as error:
                 self.results.append(
                     ScanResult(
@@ -69,6 +70,7 @@ class ScanEngine:
                     "message": str(error),
                 })
 
-                print(f"[ERROR] {scanner.name}: {error}")
+                self.notify({"event": "scanner_finished", "scanner": scanner.name,
+                             "status": "failed", "coverage": "incomplete"})
 
         return findings

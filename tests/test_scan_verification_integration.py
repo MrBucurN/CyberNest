@@ -8,6 +8,7 @@ from cybernest.engine import ScanEngine
 from cybernest.fixes.verification import compare_reports
 from cybernest.integrations.advisory_severity import AdvisorySeverityResolver, SeverityInfo
 from cybernest.integrations.pip_audit import PipAuditScanner
+from cybernest.integrations.vulnerability_intelligence import VulnerabilityIntelligence, VulnerabilityIntelligenceAggregator
 from cybernest.reports.json_report import build_report
 
 
@@ -38,7 +39,12 @@ class TestPipAuditRescanVerificationIntegration(unittest.TestCase):
                         "resolve",
                         return_value=SeverityInfo(lookup_status="not_available"),
                     ):
-                        engine.scan(target)
+                        with patch.object(
+                            VulnerabilityIntelligenceAggregator,
+                            "enrich",
+                            return_value=VulnerabilityIntelligence(intelligence_status="unavailable"),
+                        ):
+                            engine.scan(target)
                 return build_report(engine.results, target=target)
 
             initial = scan("1.1.2", [

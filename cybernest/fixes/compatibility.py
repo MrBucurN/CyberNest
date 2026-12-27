@@ -12,7 +12,7 @@ from packaging.version import InvalidVersion, Version
 from cybernest.fixes.models import FixPlan
 from cybernest.fixes.index_probe import probe_pypi_release
 from cybernest.fixes.requirements import RequirementsInput, rewrite_for_candidates
-from cybernest.tool_command import tool_command
+from cybernest.tool_command import tool_command, tool_environment
 
 
 class CompatibilityAnalyzer:
@@ -55,19 +55,11 @@ class CompatibilityAnalyzer:
             candidate_file = work / "requirements.txt"
             report_file = work / "pip-report.json"
             command = tool_command(
-                "pip", "install",
-                "--dry-run", "--ignore-installed", "--report", str(report_file),
-                "--index-url", "https://pypi.org/simple",
-                "--only-binary=:all:", "--no-input", "--disable-pip-version-check",
-                "--timeout", "5", "--retries", "0",
+                "resolve-requirements", "--report", str(report_file),
                 "--python-version", python_version,
                 "--requirement", str(candidate_file),
             )
-            env = {
-                key: value for key, value in os.environ.items()
-                if not key.upper().startswith("PIP_")
-            }
-            env["PIP_CONFIG_FILE"] = os.devnull
+            env = tool_environment()
             result = None
             for index, candidate_set in enumerate(candidate_sets):
                 candidate_file.write_text(
@@ -89,7 +81,7 @@ class CompatibilityAnalyzer:
                     detail = "timeout" if isinstance(error, subprocess.TimeoutExpired) else "process_error"
                     self._set_status(plan, "unknown", "failed", detail)
                     plan.dependency_resolution_evidence = {
-                        "resolver": "pip install --dry-run",
+                        "resolver": "static PyPI metadata",
                         "python_target": python_version,
                         "candidate_attempts": attempts,
                     }
@@ -180,7 +172,7 @@ class CompatibilityAnalyzer:
                     message = "The resolver failed without enough evidence to classify compatibility."
                 plan.warnings.append(message)
                 plan.dependency_resolution_evidence = {
-                    "resolver": "pip install --dry-run",
+                    "resolver": "static PyPI metadata",
                     "index": "https://pypi.org/simple",
                     "python_target": python_version,
                     "binary_only": True,
@@ -207,7 +199,7 @@ class CompatibilityAnalyzer:
                     Version(version)
                     selected[canonicalize_name(name)] = version
             except (OSError, ValueError, KeyError, TypeError):
-                plan.warnings.append("pip reported success but its resolution report was unusable.")
+                plan.warnings.append("The static resolver returned an unusable report.")
                 self._set_status(plan, "unknown", "failed", "invalid_report")
                 return
 
@@ -222,7 +214,7 @@ class CompatibilityAnalyzer:
                     missing.append(name)
             if missing:
                 plan.warnings.append(
-                    "pip's report did not confirm the requested candidate(s): "
+                    "The resolver did not confirm the requested candidate(s): "
                     + ", ".join(missing)
                 )
                 self._set_status(plan, "unknown", "unconfirmed", "candidate_not_confirmed")
@@ -281,7 +273,7 @@ class CompatibilityAnalyzer:
                 })
             plan.dependency_changes = changes
             plan.dependency_resolution_evidence = {
-                "resolver": "pip install --dry-run",
+                "resolver": "static PyPI metadata",
                 "index": "https://pypi.org/simple",
                 "python_target": python_version,
                 "binary_only": True,

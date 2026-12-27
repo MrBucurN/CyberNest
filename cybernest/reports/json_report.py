@@ -10,6 +10,7 @@ import sys
 
 from cybernest.finding import Finding
 from cybernest.scan_result import ScanResult, ScanStatus
+from cybernest.reports.fingerprints import finding_fingerprint
 
 
 _ADVISORY_ID = re.compile(
@@ -20,6 +21,7 @@ _ADVISORY_ID = re.compile(
 
 def _serialize_finding(finding: Finding) -> dict:
     data = asdict(finding)
+    data["fingerprint"] = finding_fingerprint(data)
     if data["line_number"] is None:
         data.pop("line_number")
     identifiers = {
@@ -36,6 +38,23 @@ def _serialize_finding(finding: Finding) -> dict:
         data.pop("advisory_ids")
     if not finding.advisory_warnings:
         data.pop("advisory_warnings")
+    for field in (
+        "published_at", "modified_at", "epss_date", "kev_date_added",
+        "kev_due_date", "kev_ransomware_use", "kev_required_action",
+        "intelligence_status",
+    ):
+        if not data.get(field):
+            data.pop(field)
+    for field in (
+        "affected_ranges", "vulnerability_references", "exploit_reference_urls",
+        "intelligence_source_status", "intelligence_sources",
+    ):
+        if not data.get(field):
+            data.pop(field)
+    for field in ("epss_score", "epss_percentile", "kev_listed", "exploit_available",
+                  "intelligence_cache_age_seconds"):
+        if data.get(field) is None:
+            data.pop(field)
     for field in ("resolved_version", "declared_specifier", "dependency_source", "dependency_direct"):
         if data.get(field) in ("", None):
             data.pop(field)
@@ -148,6 +167,8 @@ def build_report(
     }
     if not results:
         coverage_status = "unknown"
+    elif any(result.status != ScanStatus.SUCCESS for result in results):
+        coverage_status = "incomplete"
     elif len(scope_records) != len(results):
         coverage_status = "unknown" if not scope_records else "incomplete"
     elif "incomplete" in scope_statuses or "unknown" in scope_statuses:
@@ -192,7 +213,7 @@ def build_report(
 
     report = {
         "tool": "CyberNest",
-        "report_version": "1.3",
+        "report_version": "1.4",
         "scanned_at": datetime.now().astimezone().isoformat(),
         "summary": {
             "total_scanners": len(results),

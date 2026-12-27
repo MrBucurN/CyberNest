@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 from packaging.utils import canonicalize_name
 
 
+
 _ADVISORY_ID = re.compile(
     r"\b(?:CVE-\d{4}-\d{4,}|PYSEC-\d{4}-\d+|GHSA-[A-Za-z0-9-]+)\b",
     re.IGNORECASE,
@@ -526,6 +527,11 @@ def _ids(finding: dict) -> set[str]:
 def _same_finding(previous: dict, current: dict) -> bool:
     if previous.get("_scanner") != current.get("_scanner"):
         return False
+    previous_fingerprint = previous.get("fingerprint")
+    current_fingerprint = current.get("fingerprint")
+    if isinstance(previous_fingerprint, str) and isinstance(current_fingerprint, str):
+        if previous_fingerprint == current_fingerprint:
+            return True
     if canonicalize_name(str(previous.get("affected_component", ""))) != canonicalize_name(
         str(current.get("affected_component", ""))
     ):

@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "CyberNest main window",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "allow-engine-health",
+    "allow-choose-project",
+    "allow-start-scan",
+    "allow-cancel-scan",
+    "allow-export-report",
+    "allow-open-reference"
+  ]
+}

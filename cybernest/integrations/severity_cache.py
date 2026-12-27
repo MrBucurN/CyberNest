@@ -16,9 +16,16 @@ class PersistentSeverityCache:
     LOCK_TIMEOUT_SECONDS = 3.0
     _thread_lock = threading.RLock()
 
-    def __init__(self, path: str | Path | None, ttl_seconds: int):
+    def __init__(
+        self,
+        path: str | Path | None,
+        ttl_seconds: int,
+        *,
+        retention_seconds: int | None = None,
+    ):
         self.path = Path(path) if path is not None else self.default_path()
         self.ttl_seconds = ttl_seconds
+        self.retention_seconds = max(ttl_seconds, retention_seconds or ttl_seconds)
 
     @staticmethod
     def default_path() -> Path:
@@ -30,7 +37,13 @@ class PersistentSeverityCache:
         base = Path(data_home) if data_home else Path.home() / ".local" / "share"
         return base / "cybernest" / "cvss-cache-v1.json"
 
-    def get(self, identifier: str, *, now: float | None = None) -> tuple[dict | None, float | None]:
+    def get(
+        self,
+        identifier: str,
+        *,
+        now: float | None = None,
+        allow_stale: bool = False,
+    ) -> tuple[dict | None, float | None]:
         now = time.time() if now is None else now
         try:
             with self._locked():
@@ -53,7 +66,8 @@ class PersistentSeverityCache:
         ):
             return None, None
         age = now - float(fetched_at)
-        if age < 0 or age >= self.ttl_seconds or now >= float(expires_at):
+        is_expired = age >= self.ttl_seconds or now >= float(expires_at)
+        if age < 0 or (is_expired and (not allow_stale or age >= self.retention_seconds)):
             return None, None
         return dict(entry), age
 
@@ -75,8 +89,7 @@ class PersistentSeverityCache:
                 if (
                     isinstance(fetched_at, (int, float)) and not isinstance(fetched_at, bool)
                     and isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool)
-                    and 0 <= now - float(fetched_at) < self.ttl_seconds
-                    and now < float(expires_at)
+                    and 0 <= now - float(fetched_at) < self.retention_seconds
                 ):
                     retained[key] = value
             row = dict(entry)

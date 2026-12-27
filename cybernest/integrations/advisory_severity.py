@@ -28,6 +28,12 @@ class SeverityInfo:
     selection_reason: str = ""
     data_origin: str = "unknown"
     cache_age_seconds: float | None = None
+    published_at: str = ""
+    modified_at: str = ""
+    references: tuple[str, ...] = ()
+    exploit_reference_urls: tuple[str, ...] = ()
+    exploit_available: bool | None = None
+    affected_ranges: tuple[str, ...] = ()
 
 
 class AdvisoryLookupError(Exception):
@@ -177,6 +183,12 @@ class AdvisorySeverityResolver:
             "cvss_version": result.cvss_version,
             "source": result.source,
             "reported_severity": result.reported_severity,
+            "published_at": result.published_at,
+            "modified_at": result.modified_at,
+            "references": list(result.references),
+            "exploit_reference_urls": list(result.exploit_reference_urls),
+            "exploit_available": result.exploit_available,
+            "affected_ranges": list(result.affected_ranges),
         }
 
     @classmethod
@@ -227,7 +239,38 @@ class AdvisorySeverityResolver:
             selection_reason=f"Loaded validated {source} CVSS data from persistent cache ({age:.1f}s old).",
             data_origin="cache",
             cache_age_seconds=age,
+            published_at=cls._date(entry.get("published_at")),
+            modified_at=cls._date(entry.get("modified_at")),
+            references=cls._urls(entry.get("references")),
+            exploit_reference_urls=cls._urls(entry.get("exploit_reference_urls")),
+            exploit_available=(
+                True if entry.get("exploit_available") is True
+                else None
+            ),
+            affected_ranges=cls._text_values(entry.get("affected_ranges")),
         )
+
+    @staticmethod
+    def _date(value) -> str:
+        return value if isinstance(value, str) and len(value) <= 64 else ""
+
+    @staticmethod
+    def _urls(value) -> tuple[str, ...]:
+        if not isinstance(value, list):
+            return ()
+        return tuple(dict.fromkeys(
+            item[:2048] for item in value
+            if isinstance(item, str) and item.startswith(("https://", "http://"))
+        ))
+
+    @staticmethod
+    def _text_values(value) -> tuple[str, ...]:
+        if not isinstance(value, list):
+            return ()
+        return tuple(dict.fromkeys(
+            item[:500] for item in value
+            if isinstance(item, str) and item.strip()
+        ))
 
     @staticmethod
     def _provider_for_identifier(identifier: str) -> str:
@@ -369,6 +412,7 @@ class AdvisorySeverityResolver:
             ))
         candidates.append(("", data.get("cvss")))
         reported_severity = self._normalize_severity(data.get("severity"))
+        affected_ranges = self._github_affected_ranges(data.get("vulnerabilities"))
 
         for declared_version, cvss in candidates:
             if not isinstance(cvss, dict):
@@ -388,6 +432,13 @@ class AdvisorySeverityResolver:
                 source_url=url,
                 lookup_status="resolved",
                 reported_severity=reported_severity,
+                published_at=self._date(data.get("published_at")),
+                modified_at=self._date(data.get("updated_at")),
+                references=self._urls([
+                    item.get("url") for item in data.get("references", [])
+                    if isinstance(item, dict)
+                ]) if isinstance(data.get("references", []), list) else (),
+                affected_ranges=affected_ranges,
             )
         return SeverityInfo()
 
@@ -410,6 +461,18 @@ class AdvisorySeverityResolver:
             return SeverityInfo()
 
         candidates = []
+        published_at = self._date(cve.get("published"))
+        modified_at = self._date(cve.get("lastModified"))
+        raw_references = cve.get("references", [])
+        references = self._urls([
+            item.get("url") for item in raw_references if isinstance(item, dict)
+        ]) if isinstance(raw_references, list) else ()
+        exploit_references = self._urls([
+            item.get("url") for item in raw_references
+            if isinstance(item, dict)
+            and isinstance(item.get("tags", []), list)
+            and any(str(tag).casefold() == "exploit" for tag in item.get("tags", []))
+        ]) if isinstance(raw_references, list) else ()
         for version, name in (("4.0", "cvssMetricV40"), ("3.1", "cvssMetricV31"),
                               ("3.0", "cvssMetricV30"), ("2.0", "cvssMetricV2")):
             entries = metrics.get(name, [])
@@ -449,10 +512,42 @@ class AdvisorySeverityResolver:
                     source_url=url,
                     lookup_status="resolved",
                     reported_severity=severity,
+                    published_at=published_at,
+                    modified_at=modified_at,
+                    references=references,
+                    exploit_reference_urls=exploit_references,
+                    exploit_available=True if exploit_references else None,
                 ))
         if not candidates:
             return SeverityInfo()
         return max(candidates, key=self._result_priority)
+
+    @staticmethod
+    def _github_affected_ranges(values) -> tuple[str, ...]:
+        if not isinstance(values, list):
+            return ()
+        ranges = []
+        for item in values:
+            if not isinstance(item, dict):
+                continue
+            package = item.get("package")
+            package_name = package.get("name") if isinstance(package, dict) else ""
+            ecosystem = package.get("ecosystem") if isinstance(package, dict) else ""
+            vulnerable_range = item.get("vulnerable_version_range")
+            if not isinstance(vulnerable_range, str) or not vulnerable_range.strip():
+                continue
+            prefix = f"{package_name} ({ecosystem}): " if package_name or ecosystem else ""
+            first_patched = item.get("first_patched_version")
+            patched_version = (
+                first_patched.get("identifier")
+                if isinstance(first_patched, dict)
+                else ""
+            )
+            text = prefix + vulnerable_range.strip()
+            if isinstance(patched_version, str) and patched_version:
+                text += f"; fixed in {patched_version}"
+            ranges.append(text[:500])
+        return tuple(dict.fromkeys(ranges))
 
     @staticmethod
     def _valid_score(value) -> float | None:

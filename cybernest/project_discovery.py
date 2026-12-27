@@ -22,6 +22,18 @@ _UNSUPPORTED_LOCKFILES = {"poetry.lock", "uv.lock", "pipfile.lock"}
 _UNSUPPORTED_PROJECT_FILES = {
     "setup.py", "pipfile", "environment.yml", "environment.yaml", "pdm.lock",
 }
+_MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+_MAX_DISCOVERY_ENTRIES = 50000
+
+
+def _safe_file(path: Path, root: Path) -> bool:
+    """Only read regular, bounded files inside the selected project."""
+    try:
+        resolved = path.resolve()
+        return (resolved == path and resolved.is_relative_to(root) and path.is_file()
+                and path.stat().st_size <= _MAX_MANIFEST_BYTES)
+    except (OSError, RuntimeError):
+        return False
 
 
 @dataclass
@@ -31,6 +43,7 @@ class DependencyManifest:
     group: str = "main"
     display_path: str = ""
     requirements: list[str] = field(default_factory=list)
+    constraints: list[str] = field(default_factory=list)
     direct_dependencies: list[dict[str, str | bool]] = field(default_factory=list)
     included_files: list[Path] = field(default_factory=list)
     unsupported_reason: str = ""
@@ -61,7 +74,9 @@ class ProjectDiscovery:
 def discover_project(root: Path) -> ProjectDiscovery:
     root = root.resolve()
     result = ProjectDiscovery(root=root)
-    files = _walk_files(root)
+    files, truncated = _walk_files(root)
+    if truncated:
+        result.warnings.append("Project discovery skipped inaccessible, linked or excess entries; coverage is incomplete.")
 
     requirements_paths = sorted(
         (path for path in files if path.name.casefold().startswith("requirements")
@@ -82,11 +97,19 @@ def discover_project(root: Path) -> ProjectDiscovery:
 
     pyproject = root / "pyproject.toml"
     if pyproject.is_file():
-        _read_pyproject(pyproject, result)
+        if _safe_file(pyproject, root):
+            _read_pyproject(pyproject, result)
+        else:
+            result.warnings.append("pyproject.toml is linked or exceeds the size limit.")
+            result.unsupported_files.append("pyproject.toml")
 
     setup_cfg = root / "setup.cfg"
     if setup_cfg.is_file():
-        _read_setup_cfg(setup_cfg, result)
+        if _safe_file(setup_cfg, root):
+            _read_setup_cfg(setup_cfg, result)
+        else:
+            result.warnings.append("setup.cfg is linked or exceeds the size limit.")
+            result.unsupported_files.append("setup.cfg")
 
     for path in files:
         if path.name.casefold() in _UNSUPPORTED_LOCKFILES:
@@ -105,6 +128,8 @@ def discover_project(root: Path) -> ProjectDiscovery:
     python_version_file = root / ".python-version"
     if python_version_file.is_file():
         try:
+            if not _safe_file(python_version_file, root):
+                raise ValueError("Unsafe version file.")
             values = [
                 line.strip()
                 for line in python_version_file.read_text(encoding="utf-8-sig").splitlines()
@@ -142,13 +167,32 @@ def discover_project(root: Path) -> ProjectDiscovery:
     return result
 
 
-def _walk_files(root: Path) -> list[Path]:
+def _walk_files(root: Path) -> tuple[list[Path], bool]:
     result = []
-    for directory, names, filenames in os.walk(root):
-        names[:] = sorted(name for name in names if name.casefold() not in _EXCLUDED_DIRS)
+    entries = 0
+    incomplete = False
+    def on_error(error):
+        nonlocal incomplete
+        incomplete = True
+    for directory, names, filenames in os.walk(root, onerror=on_error):
         base = Path(directory)
+        if any(name.casefold() not in _EXCLUDED_DIRS and not _within_project(base / name, root)
+               for name in names):
+            incomplete = True
+        names[:] = sorted(name for name in names if name.casefold() not in _EXCLUDED_DIRS
+                          and _within_project(base / name, root))
+        entries += len(names) + len(filenames)
+        if entries > _MAX_DISCOVERY_ENTRIES:
+            return result, True
         result.extend(base / filename for filename in filenames)
-    return result
+    return result, incomplete
+
+
+def _within_project(path: Path, root: Path) -> bool:
+    try:
+        return path.resolve() == path and path.is_relative_to(root)
+    except (OSError, RuntimeError):
+        return False
 
 
 def _read_pyproject(path: Path, result: ProjectDiscovery) -> None:
@@ -310,8 +354,12 @@ def _inspect_requirements(path: Path, root: Path, manifest: DependencyManifest) 
     active: set[Path] = set()
     direct: list[dict[str, str | bool]] = []
     included: list[Path] = []
-    reason = _inspect_requirements_file(path.resolve(), root, visited, active, direct, included, constraint=False)
+    requirements, constraints = [], []
+    reason = _inspect_requirements_file(path, root, visited, active, direct, included,
+                                        requirements, constraints, constraint=False)
     manifest.direct_dependencies = direct
+    manifest.requirements = requirements
+    manifest.constraints = constraints
     manifest.included_files = included
     manifest.unsupported_reason = reason
 
@@ -323,6 +371,8 @@ def _inspect_requirements_file(
     active: set[Path],
     direct: list[dict[str, str | bool]],
     included: list[Path],
+    requirements: list[str],
+    constraints: list[str],
     *,
     constraint: bool,
 ) -> str:
@@ -336,6 +386,8 @@ def _inspect_requirements_file(
         return ""
     if len(visited) >= 100:
         return "requirements include limit was exceeded."
+    if not _safe_file(path, root):
+        return "a requirements file is linked, missing, or exceeds the size limit."
     try:
         lines = path.read_text(encoding="utf-8-sig").splitlines()
     except (OSError, UnicodeError):
@@ -358,10 +410,14 @@ def _inspect_requirements_file(
         include = _include_argument(line)
         if include:
             include_path, child_is_constraint = include
-            resolved = (path.parent / include_path).resolve()
+            candidate = path.parent / include_path
+            if candidate.is_symlink():
+                active.remove(path)
+                return "linked requirements includes require manual review."
+            resolved = candidate.resolve()
             included.append(resolved)
             reason = _inspect_requirements_file(
-                resolved, root, visited, active, direct, included,
+                resolved, root, visited, active, direct, included, requirements, constraints,
                 constraint=constraint or child_is_constraint,
             )
             if reason:
@@ -382,6 +438,7 @@ def _inspect_requirements_file(
         if requirement.url:
             active.remove(path)
             return "direct URL, VCS, or local dependencies are not fetched automatically."
+        (constraints if constraint else requirements).append(str(requirement))
         if not constraint:
             direct.append({
                 "name": requirement.name,

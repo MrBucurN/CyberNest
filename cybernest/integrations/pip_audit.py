@@ -14,11 +14,13 @@ from packaging.markers import InvalidMarker, Marker
 from cybernest.deduplication import deduplicate_findings
 from cybernest.finding import Finding
 from cybernest.integrations.advisory_severity import AdvisorySeverityResolver
+from cybernest.integrations.vulnerability_intelligence import VulnerabilityIntelligenceAggregator
 from cybernest.integrations.base import BaseScanner
 from cybernest.fixes.index_probe import probe_pypi_release
 from cybernest.project_discovery import ProjectDiscovery, discover_project
 from cybernest.scan_result import ScanResult, ScanStatus
-from cybernest.tool_command import tool_command
+from cybernest.process_control import ScanCancelled, run_scanner
+from cybernest.tool_command import tool_command, tool_environment, trusted_tool_directory
 
 
 class PipAuditScanner(BaseScanner):
@@ -99,6 +101,7 @@ class PipAuditScanner(BaseScanner):
 
     def __init__(self, python_target_override: str | None = None):
         self.severity_resolver = AdvisorySeverityResolver()
+        self.intelligence_aggregator = VulnerabilityIntelligenceAggregator()
         self.dependencies: list[dict[str, object]] = []
         self.discovery: ProjectDiscovery | None = None
         self._successful_manifest_count = 0
@@ -144,24 +147,15 @@ class PipAuditScanner(BaseScanner):
                     coverage["direct_coverage_status"] = "complete"
                     coverage["transitive_coverage_status"] = "not_applicable"
                     continue
-                requirement_path = manifest.path
-                if manifest.format != "requirements":
-                    requirement_path = temp_root / f"requirements-{index}.txt"
-                    requirement_path.write_text(
-                        "\n".join(manifest.requirements) + ("\n" if manifest.requirements else ""),
-                        encoding="utf-8",
-                    )
+                request_path = temp_root / f"manifest-{index}.json"
+                request_path.write_text(json.dumps({"requirements": manifest.requirements,
+                                                    "constraints": manifest.constraints}), encoding="utf-8")
                 try:
-                    environment = os.environ.copy()
-                    environment["PIP_ONLY_BINARY"] = ":all:"
-                    command = tool_command(
-                        "pip_audit",
-                        "--requirement", str(requirement_path),
-                        "--format", "json",
-                    )
-                    result = subprocess.run(
-                        command, cwd=target, capture_output=True, text=True,
-                        timeout=120, check=False, env=environment,
+                    environment = tool_environment()
+                    command = tool_command("audit-requirements", "--input", str(request_path))
+                    result = run_scanner(
+                        command, cwd=trusted_tool_directory(), text=True,
+                        timeout=180, check=False, env=environment,
                     )
                     data = None
                     resolution_diagnostic = ""
@@ -195,12 +189,12 @@ class PipAuditScanner(BaseScanner):
                             ),
                         )
                         resolver_mode = "direct_only"
-                        direct_command = [
-                            *command[:-2], "--no-deps", "--disable-pip",
-                            "--format", "json",
-                        ]
-                        direct_result = subprocess.run(
-                            direct_command, cwd=target, capture_output=True,
+                        requirement_path = temp_root / f"direct-{index}.txt"
+                        requirement_path.write_text("\n".join(manifest.requirements) + "\n", encoding="utf-8")
+                        direct_command = tool_command("pip_audit", "--requirement", str(requirement_path),
+                                                      "--no-deps", "--disable-pip", "--format", "json")
+                        direct_result = run_scanner(
+                            direct_command, cwd=trusted_tool_directory(),
                             text=True, timeout=60, check=False, env=environment,
                         )
                         if direct_result.returncode not in (0, 1):
@@ -269,6 +263,8 @@ class PipAuditScanner(BaseScanner):
                         coverage["status"] = "complete"
                     findings.extend(self._map_result(data, manifest, target))
                     self._successful_manifest_count += 1
+                except ScanCancelled:
+                    raise
                 except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError, json.JSONDecodeError) as error:
                     failed.append(f"{manifest.label}: {error}")
                     coverage["status"] = "failed"
@@ -561,6 +557,10 @@ class PipAuditScanner(BaseScanner):
                 if isinstance(aliases, list):
                     identifiers.extend(aliases)
                 severity = self.severity_resolver.resolve(identifiers)
+                intelligence = self.intelligence_aggregator.enrich(
+                    identifiers,
+                    package_name=dependency["name"],
+                )
                 description = vulnerability.get("description", "")
                 advisory_warnings = []
                 if isinstance(description, str) and "disputed" in description.casefold():
@@ -585,6 +585,42 @@ class PipAuditScanner(BaseScanner):
                     severity_cache_age_seconds=severity.cache_age_seconds,
                     reported_severity=severity.reported_severity,
                     severity_selection_reason=severity.selection_reason,
+                    published_at=severity.published_at or intelligence.published_at,
+                    modified_at=severity.modified_at or intelligence.modified_at,
+                    affected_ranges=list(dict.fromkeys((
+                        *intelligence.affected_ranges,
+                        *severity.affected_ranges,
+                    ))),
+                    vulnerability_references=list(dict.fromkeys((
+                        *severity.references,
+                        *intelligence.references,
+                    ))),
+                    exploit_reference_urls=list(severity.exploit_reference_urls),
+                    exploit_available=severity.exploit_available,
+                    epss_score=intelligence.epss_score,
+                    epss_percentile=intelligence.epss_percentile,
+                    epss_date=intelligence.epss_date,
+                    kev_listed=intelligence.kev_listed,
+                    kev_date_added=intelligence.kev_date_added,
+                    kev_due_date=intelligence.kev_due_date,
+                    kev_ransomware_use=intelligence.kev_ransomware_use,
+                    kev_required_action=intelligence.kev_required_action,
+                    intelligence_status=_combined_intelligence_status(
+                        severity.lookup_status,
+                        intelligence.intelligence_status,
+                    ),
+                    intelligence_source_status={
+                        "cvss": severity.lookup_status,
+                        **intelligence.source_status,
+                    },
+                    intelligence_sources=list(dict.fromkeys((
+                        *((severity.source,) if severity.source else ()),
+                        *intelligence.sources,
+                    ))),
+                    intelligence_cache_age_seconds=_max_age(
+                        intelligence.cache_age_seconds,
+                        severity.cache_age_seconds,
+                    ),
                     advisory_ids=[value for value in identifiers if isinstance(value, str) and value],
                     advisory_warnings=advisory_warnings,
                     description=description if isinstance(description, str) else "",
@@ -745,3 +781,23 @@ def _same_python_target(target: str, runtime: str) -> bool:
     except InvalidVersion:
         return False
     return target_version.release == runtime_version.release[:len(target_version.release)]
+
+
+def _combined_intelligence_status(cvss_status: str, enrichment_status: str) -> str:
+    """Summarize completeness without treating missing data as a negative result."""
+    if enrichment_status == "stale":
+        return "stale"
+    has_data = cvss_status == "resolved" or enrichment_status in {"current", "partial"}
+    has_failure = cvss_status in {"api_error", "network_error", "rate_limited"} or enrichment_status in {
+        "partial", "unavailable",
+    }
+    if has_failure:
+        return "partial" if has_data else "unavailable"
+    if cvss_status == "resolved" and enrichment_status == "current":
+        return "current"
+    return "partial" if has_data else "not_available"
+
+
+def _max_age(*values: float | None) -> float | None:
+    ages = [value for value in values if value is not None]
+    return max(ages) if ages else None

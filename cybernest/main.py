@@ -11,6 +11,9 @@ from cybernest.integrations.pip_audit import PipAuditScanner
 from cybernest.fixes.recommender import FixRecommender
 from cybernest.fixes.verification import compare_reports
 from cybernest.reports.json_report import build_report, save_report
+from cybernest.reports.sarif import save_sarif
+from cybernest.reports.html_report import save_html
+from cybernest.reports.sbom import save_sbom
 from cybernest.scan_result import ScanStatus
 
 
@@ -26,6 +29,14 @@ def main():
         help="Language for CyberNest messages.",
     )
     parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--sarif-output", type=Path, default=None,
+                        help="Write findings as a SARIF 2.1.0 report.")
+    parser.add_argument("--html-output", type=Path, default=None,
+                        help="Write a self-contained HTML report.")
+    parser.add_argument("--sbom-output", type=Path, default=None,
+                        help="Write a dependency inventory as an SBOM.")
+    parser.add_argument("--sbom-format", choices=("cyclonedx", "spdx"), default="cyclonedx",
+                        help="SBOM format used by --sbom-output.")
     parser.add_argument(
         "--suggest-fixes",
         action="store_true",
@@ -50,7 +61,7 @@ def main():
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Replace the report file specified by --output.",
+        help="Replace any report output file explicitly named above.",
     )
     args = parser.parse_args()
 
@@ -123,7 +134,17 @@ def main():
             sys.exit(4)
 
     report_saved_path = None
-    if args.output is not None:
+    output_paths = [path for path in (args.output, args.sarif_output, args.html_output, args.sbom_output)
+                    if path is not None]
+    if len({path.resolve() for path in output_paths}) != len(output_paths):
+        parser.error("Each report format must use a different output path.")
+    if not args.overwrite:
+        existing_paths = [path for path in output_paths if path.exists()]
+        if existing_paths:
+            print("\nReport already exists: " + ", ".join(str(path) for path in existing_paths))
+            print("Choose another filename or pass --overwrite explicitly.")
+            sys.exit(4)
+    if output_paths:
         try:
             report = build_report(
                 engine.results,
@@ -131,16 +152,28 @@ def main():
                 fix_plan=fix_plan.to_dict() if fix_plan is not None else None,
                 verification=verification.to_dict() if verification is not None else None,
             )
-            save_report(report, args.output, overwrite=args.overwrite)
-            report_saved_path = args.output
+            if args.output is not None:
+                save_report(report, args.output, overwrite=args.overwrite)
+                report_saved_path = args.output
+            if args.sarif_output is not None:
+                save_sarif(report, args.sarif_output, overwrite=args.overwrite)
+            if args.html_output is not None:
+                save_html(report, args.html_output, overwrite=args.overwrite)
+            if args.sbom_output is not None:
+                save_sbom(report, args.sbom_output, format=args.sbom_format, overwrite=args.overwrite)
+            for label, path in (("SARIF", args.sarif_output), ("HTML", args.html_output),
+                                ("SBOM", args.sbom_output)):
+                if path is not None:
+                    print(f"{label} report saved: {path}")
         except FileExistsError:
             print(
-                f"\nReport already exists: {args.output}\n"
+                "\nAt least one report output already exists.\n"
                 "Choose another filename or pass --overwrite explicitly."
             )
             sys.exit(4)
         except OSError as error:
-            print(f"\nUnable to save report to {args.output}: {error}")
+            failed_path = args.output or args.sarif_output or args.html_output or args.sbom_output
+            print(f"\nUnable to save report to {failed_path}: {error}")
             sys.exit(4)
 
     print(f"\n========== {message(args.language, 'scan_summary').upper()} ==========")
@@ -269,6 +302,8 @@ def main():
             print(f"{message(args.language, 'location')}: {location}")
         if finding.fixed_version:
             print(f"{message(args.language, 'fixed_versions')}: {finding.fixed_version}")
+        if finding.kev_listed is True:
+            print("Known exploited: listed in the CISA KEV catalog")
         if finding.reported_severity and finding.reported_severity != finding.severity:
             print(f"Advisory severity: {finding.reported_severity}")
         if finding.severity_lookup_status:
@@ -285,6 +320,31 @@ def main():
             print(f"Source: {finding.severity_source}")
         if args.verbose and finding.severity_source_url:
             print(f"Source URL: {finding.severity_source_url}")
+        if args.verbose:
+            print(f"Intelligence status: {finding.intelligence_status or 'not available'}")
+            if finding.published_at:
+                print(f"Published: {finding.published_at}")
+            if finding.modified_at:
+                print(f"Last modified: {finding.modified_at}")
+            if finding.epss_score is not None:
+                print(
+                    f"EPSS: {finding.epss_score:.4f} probability; "
+                    f"percentile {finding.epss_percentile if finding.epss_percentile is not None else 'unknown'}"
+                )
+                if finding.epss_date:
+                    print(f"EPSS date: {finding.epss_date}")
+            if finding.kev_listed is False:
+                print("CISA KEV: not listed in the fetched catalog")
+            elif finding.kev_listed is None and finding.intelligence_source_status.get("cisa_kev"):
+                print(f"CISA KEV status: {finding.intelligence_source_status['cisa_kev']}")
+            if finding.affected_ranges:
+                print("Affected ranges: " + " | ".join(finding.affected_ranges))
+            if finding.exploit_available is True:
+                print("Exploit reference found in NVD")
+            if finding.intelligence_cache_age_seconds is not None:
+                print(f"Intelligence cache age: {finding.intelligence_cache_age_seconds:.0f}s")
+            for source, status in finding.intelligence_source_status.items():
+                print(f"Intelligence source {source}: {status}")
         print(
             f"{message(args.language, 'applicability')}: "
             f"{finding.applicability_status.upper()}"

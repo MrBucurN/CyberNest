@@ -7,6 +7,7 @@ from pathlib import Path
 from cybernest.finding import Finding
 from cybernest.fixes.models import FixPlan, FixRecommendation
 from cybernest.reports.json_report import build_report, save_report
+from cybernest.reports.fingerprints import finding_fingerprint
 from cybernest.scan_result import ScanResult, ScanStatus
 
 
@@ -39,7 +40,7 @@ class TestBuildReport(unittest.TestCase):
         report = build_report(results)
 
         self.assertEqual(report["tool"], "CyberNest")
-        self.assertEqual(report["report_version"], "1.3")
+        self.assertEqual(report["report_version"], "1.4")
         scanned_at = datetime.fromisoformat(report["scanned_at"])
         self.assertIsNotNone(scanned_at.tzinfo)
         self.assertEqual(
@@ -277,6 +278,11 @@ class TestBuildReport(unittest.TestCase):
                 "file_path": "",
                 "additional_descriptions": [],
                 "additional_fix_versions": [],
+                "fingerprint": finding_fingerprint({
+                    "category": "dependency",
+                    "affected_component": "example-package",
+                    "title": "TEST-2026-001",
+                }),
             },
         )
         self.assertEqual(json.loads(json.dumps(report)), report)

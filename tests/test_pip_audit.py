@@ -1,11 +1,13 @@
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from cybernest.integrations.pip_audit import PipAuditScanner
+from cybernest.integrations.vulnerability_intelligence import VulnerabilityIntelligence, VulnerabilityIntelligenceAggregator
 from cybernest.integrations.advisory_severity import AdvisorySeverityResolver, SeverityInfo
 from cybernest.project_discovery import ProjectDiscovery
 from cybernest.scan_result import ScanStatus
@@ -86,10 +88,10 @@ class TestPipAuditScanner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir)
             (target / "pyproject.toml").write_text(
-                """[project]
+                f"""[project]
 name = "demo"
 version = "1.0"
-requires-python = "==3.14.10"
+requires-python = "=={sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
 dependencies = ["Flask>=2"]
 
 [project.optional-dependencies]
@@ -121,7 +123,7 @@ dev = ["pytest>=8"]
         self.assertEqual(result.scope["coverage_status"], "complete")
         self.assertEqual(result.scope["supported_formats"], ["pyproject"])
         self.assertEqual(len(mock_run.call_args_list), 2)
-        self.assertTrue(all(call.kwargs["cwd"] == target for call in mock_run.call_args_list))
+        self.assertTrue(all(call.kwargs["cwd"] != target for call in mock_run.call_args_list))
         self.assertEqual({item["name"] for item in result.dependencies}, {"Flask", "pytest"})
         self.assertEqual({item["source_file"] for item in result.dependencies}, {
             "pyproject.toml", "pyproject.toml[extra:dev]",
@@ -363,7 +365,22 @@ dev = ["pytest>=8"]
                 }],
             })
 
-            result = PipAuditScanner().scan_with_status(target)
+            with patch.object(
+                VulnerabilityIntelligenceAggregator,
+                "enrich",
+                return_value=VulnerabilityIntelligence(
+                    epss_score=0.42,
+                    epss_percentile=0.91,
+                    kev_listed=True,
+                    kev_date_added="2026-02-01",
+                    published_at="2026-01-02T00:00:00Z",
+                    affected_ranges=["example-package: fixed 2.0"],
+                    intelligence_status="partial",
+                    source_status={"osv": "live", "epss": "live", "cisa_kev": "network_error"},
+                    sources=["OSV", "FIRST EPSS"],
+                ),
+            ):
+                result = PipAuditScanner().scan_with_status(target)
 
         self.assertEqual(result.status, ScanStatus.SUCCESS)
         self.assertEqual(len(result.findings), 1)
@@ -372,6 +389,10 @@ dev = ["pytest>=8"]
             result.findings[0].severity_lookup_status,
             "network_error",
         )
+        self.assertEqual(result.findings[0].epss_score, 0.42)
+        self.assertEqual(result.findings[0].kev_listed, True)
+        self.assertEqual(result.findings[0].published_at, "2026-01-02T00:00:00Z")
+        self.assertEqual(result.findings[0].intelligence_status, "partial")
 
 
 if __name__ == "__main__":

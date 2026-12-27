@@ -9,7 +9,7 @@ from pathlib import Path
 
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
-from cybernest.tool_command import tool_command
+from cybernest.tool_command import tool_command, tool_environment, trusted_tool_directory
 
 
 @dataclass(frozen=True)
@@ -38,12 +38,7 @@ class PipAuditCandidateAuditor:
             requirements.write_text(
                 f"{package_name}=={version}\n", encoding="utf-8"
             )
-            environment = {
-                key: value for key, value in os.environ.items()
-                if not key.upper().startswith("PIP_")
-            }
-            environment["PIP_CONFIG_FILE"] = os.devnull
-            environment["PIP_ONLY_BINARY"] = ":all:"
+            environment = tool_environment()
             command = tool_command(
                 "pip_audit",
                 "--requirement", str(requirements),
@@ -51,7 +46,7 @@ class PipAuditCandidateAuditor:
             )
             try:
                 result = subprocess.run(
-                    command, cwd=work, capture_output=True, text=True,
+                    command, cwd=trusted_tool_directory(), capture_output=True, text=True,
                     timeout=self.TIMEOUT_SECONDS, check=False, env=environment,
                 )
             except subprocess.TimeoutExpired:

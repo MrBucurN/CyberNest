@@ -68,9 +68,10 @@ class TestBanditScanner(unittest.TestCase):
         self.assertEqual(finding.line_number, 12)
         self.assertEqual(finding.evidence, "B105 hardcoded_password_string")
         command = run.call_args.args[0]
-        self.assertEqual(command[:3], [sys.executable, "-m", "bandit"])
-        self.assertIn(".venv", command[command.index("-x") + 1])
-        self.assertEqual(run.call_args.kwargs["cwd"], self.target)
+        self.assertEqual(command[:3], [sys.executable, "-I", "-B"])
+        self.assertIn("bandit", command)
+        self.assertIn(str(self.target.resolve() / "app.py"), command)
+        self.assertNotEqual(run.call_args.kwargs["cwd"], self.target)
 
     def test_no_findings_is_a_successful_complete_scan(self):
         self.add_python_file()
